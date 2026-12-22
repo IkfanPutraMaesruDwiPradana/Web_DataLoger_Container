@@ -964,3 +964,30 @@ else:
     res = st.session_state.processed_result
     if res is not None:
         st.subheader("6. Hasil Pemrosesan & Export")
+              # Ringkasan Statistik
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Baris Awal -> Akhir", f"{res['initial_lines']} -> {res['final_lines']}")
+        m2.metric("Alarm Ditangani", res["alarms_handled"])
+        m3.metric("Pre-Trip / Probe Dihapus", res["pretrip_removed"])
+        m4.metric("Kontainer / Serial", f"{res['final_container']} / {res['final_serial']}")
+
+        st.caption(f"Rentang Tanggal Hasil: **{res['date_range']}**")
+
+        # Tombol Download (.txt)
+        nama_file = f"Edited_{res['final_container']}.txt" if res["final_container"] != "-" else "Edited_Reefer_Log.txt"
+        st.download_button(
+            label="📥 Download Hasil Log (.txt)",
+            data=res["final_text"].encode("utf-8"),
+            file_name=nama_file,
+            mime="text/plain",
+            type="primary",
+            use_container_width=True,
+        )
+
+        # Preview Hasil Log
+        st.text_area(
+            "Preview Hasil Log:",
+            value=res["final_text"],
+            height=400,
+        )
+
