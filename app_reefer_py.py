@@ -6,7 +6,8 @@ dengan fitur lengkap:
 - Upload file .txt, paste teks manual, atau muat contoh log
 - Deteksi otomatis tanggal, nomor kontainer, nomor serial, dan jam mesin awal
 - Pengaturan global (ganti kontainer, ganti serial, geser tanggal, bersihkan blok
-  Defrost, hapus Pre-Trip & Probe Test, atur ulang Compressor & Operating Hours)
+  Defrost, hapus Pre-Trip & Probe Test, tambah High Speed Evaps setelah Power On,
+  atur ulang Compressor & Operating Hours)
 - Tabel interaktif per tanggal + aksi cepat terapkan ke rentang tanggal
 - Custom Compressor & Operating Hours per tanggal
 - Aturan khusus bebas tanggal & rentang jam (Override)
@@ -46,6 +47,10 @@ POLA_HOURS = re.compile(
 POLA_DEFROST_INIT = re.compile(r"^(\d{2}:\d{2}\s+)Defrost Initiated.*$")
 POLA_PRETRIP_PROBE = re.compile(
     r"^\d{2}:\d{2}\s+(?:Manual Pre-Trip|Operating Mode Changed to Pretrip|Pre-Trip Test|P\d+-\d+|P\d+\s+Probe Test)",
+    re.IGNORECASE,
+)
+POLA_POWER_ON = re.compile(
+    r"^(\d{2}:\d{2}\s+)Power On\s*\(Battery Not Present\).*$",
     re.IGNORECASE,
 )
 
@@ -95,6 +100,7 @@ Time  Event Data
 00:00 Controller Alarms: 53-Battery Pack Failure
 00:00 Compressor & Unit Operating Hours - Activated at Midnight
       Compressor Hours = 43890, Operating Hours = 44020
+00:45 Power On (Battery Not Present)
 01:00 Controller Alarms: 53-Battery Pack Failure
 01:38 Defrost Initiated Due to Delta Temp
 01:38 Operating Mode Changed to Defrost 
@@ -308,6 +314,7 @@ def process_log_backend(
     shift_days: int,
     clean_defrost: bool,
     remove_pretrip: bool,
+    add_high_speed_evaps: bool,
     reset_hours: bool,
     comp_start: int,
     oper_start: int,
@@ -385,6 +392,7 @@ def process_log_backend(
 
     stat_alarms_handled = 0
     stat_pretrip_removed = 0
+    stat_power_on_added = 0
     output_lines = []
 
     def next_alternating_mode() -> str:
@@ -395,7 +403,7 @@ def process_log_backend(
         last_mode = "Cool Max"
         return "Operating Mode Changed to Cool Max "
 
-    for line in lines:
+    for idx, line in enumerate(lines):
         # Deteksi pergantian blok tanggal
         m_date = DATE_LINE_REGEX.match(line.strip())
         if m_date:
@@ -418,6 +426,18 @@ def process_log_backend(
             skip_indented = True
             stat_pretrip_removed += 1
             continue
+
+        # Tambahkan 'Operating Mode Changed to High Speed Evaps' setelah Power On (Battery Not Present)
+        if add_high_speed_evaps:
+            m_po = POLA_POWER_ON.match(line)
+            if m_po:
+                output_lines.append(line)
+                next_line = lines[idx + 1] if idx + 1 < len(lines) else ""
+                expected_line = f"{m_po.group(1)}Operating Mode Changed to High Speed Evaps"
+                if expected_line.lower() not in next_line.lower():
+                    output_lines.append(expected_line)
+                    stat_power_on_added += 1
+                continue
 
         # Update Compressor & Operating Hours (Global Auto + Custom Per Tanggal)
         m_h = POLA_HOURS.match(line)
@@ -671,6 +691,7 @@ def process_log_backend(
         "final_lines": len(output_lines),
         "alarms_handled": stat_alarms_handled,
         "pretrip_removed": stat_pretrip_removed,
+        "power_on_added": stat_power_on_added,
         "date_range": date_range_str,
         "final_container": new_container or old_cont or "-",
         "final_serial": new_serial or old_ser or "-",
@@ -779,6 +800,10 @@ with col_right:
     )
     remove_pretrip = st.checkbox(
         "Hapus Manual Pre-Trip, Pre-Trip Test & Probe Test (blok penuh P0-0 s/d P10-0)",
+        value=True,
+    )
+    add_high_speed_evaps = st.checkbox(
+        "Tambahkan 'Operating Mode Changed to High Speed Evaps' setelah 'Power On (Battery Not Present)'",
         value=True,
     )
     reset_hours = st.checkbox(
@@ -911,7 +936,7 @@ else:
     st.divider()
 
     # -------------------------------------------------------------------------
-    # LANGKAH 4B: FIND & REPLACE ALL (SEPERTI CTRL+H)
+    # LANGKAH 5: FIND & REPLACE ALL (SEPERTI CTRL+H)
     # -------------------------------------------------------------------------
     st.subheader("5. Find & Replace All (Seperti Ctrl+H)")
     st.caption(
@@ -949,6 +974,7 @@ else:
                 shift_days=int(shift_days),
                 clean_defrost=clean_defrost,
                 remove_pretrip=remove_pretrip,
+                add_high_speed_evaps=add_high_speed_evaps,
                 reset_hours=reset_hours,
                 comp_start=int(comp_start),
                 oper_start=int(oper_start),
@@ -964,14 +990,18 @@ else:
     res = st.session_state.processed_result
     if res is not None:
         st.subheader("6. Hasil Pemrosesan & Export")
-              # Ringkasan Statistik
+
+        # Ringkasan Statistik
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Baris Awal -> Akhir", f"{res['initial_lines']} -> {res['final_lines']}")
         m2.metric("Alarm Ditangani", res["alarms_handled"])
         m3.metric("Pre-Trip / Probe Dihapus", res["pretrip_removed"])
         m4.metric("Kontainer / Serial", f"{res['final_container']} / {res['final_serial']}")
 
-        st.caption(f"Rentang Tanggal Hasil: **{res['date_range']}**")
+        st.caption(
+            f"Rentang Tanggal Hasil: **{res['date_range']}** | "
+            f"High Speed Evaps ditambahkan: **{res['power_on_added']}**"
+        )
 
         # Tombol Download (.txt)
         nama_file = f"Edited_{res['final_container']}.txt" if res["final_container"] != "-" else "Edited_Reefer_Log.txt"
@@ -990,4 +1020,3 @@ else:
             value=res["final_text"],
             height=400,
         )
-
