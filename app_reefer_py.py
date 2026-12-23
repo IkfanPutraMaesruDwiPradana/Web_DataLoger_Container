@@ -7,7 +7,7 @@ dengan fitur lengkap:
 - Deteksi otomatis tanggal, nomor kontainer, nomor serial, dan jam mesin awal
 - Pengaturan global (ganti kontainer, ganti serial, geser tanggal, bersihkan blok
   Defrost, hapus Pre-Trip & Probe Test, tambah High Speed Evaps setelah Power On,
-  atur ulang Compressor & Operating Hours)
+  tambah Alarm Shutdown setelah Alarm Custom, atur ulang Compressor & Operating Hours)
 - Tabel interaktif per tanggal + aksi cepat terapkan ke rentang tanggal
 - Custom Compressor & Operating Hours per tanggal
 - Aturan khusus bebas tanggal & rentang jam (Override)
@@ -315,6 +315,7 @@ def process_log_backend(
     clean_defrost: bool,
     remove_pretrip: bool,
     add_high_speed_evaps: bool,
+    add_alarm_shutdown: bool,
     reset_hours: bool,
     comp_start: int,
     oper_start: int,
@@ -393,6 +394,7 @@ def process_log_backend(
     stat_alarms_handled = 0
     stat_pretrip_removed = 0
     stat_power_on_added = 0
+    stat_shutdown_added = 0
     output_lines = []
 
     def next_alternating_mode() -> str:
@@ -624,9 +626,17 @@ def process_log_backend(
                 stat_alarms_handled += 1
                 continue
             elif alarm_mode == "Ganti 53 -> Custom":
-                output_lines.append(
-                    line.replace("53-Battery Pack Failure", custom_alarm_text.strip() or "15-Loss Cooling")
+                new_line = line.replace(
+                    "53-Battery Pack Failure",
+                    custom_alarm_text.strip() or "15-Loss Cooling",
                 )
+                output_lines.append(new_line)
+                if add_alarm_shutdown and new_line != line:
+                    next_line = lines[idx + 1] if idx + 1 < len(lines) else ""
+                    expected_shutdown = f"{jam} Operating Mode Changed to Alarm Shutdown"
+                    if expected_shutdown.lower() not in next_line.lower():
+                        output_lines.append(expected_shutdown)
+                        stat_shutdown_added += 1
                 stat_alarms_handled += 1
                 continue
             elif alarm_mode == "Selang-seling (Semua Alarm)":
@@ -692,6 +702,7 @@ def process_log_backend(
         "alarms_handled": stat_alarms_handled,
         "pretrip_removed": stat_pretrip_removed,
         "power_on_added": stat_power_on_added,
+        "shutdown_added": stat_shutdown_added,
         "date_range": date_range_str,
         "final_container": new_container or old_cont or "-",
         "final_serial": new_serial or old_ser or "-",
@@ -804,6 +815,10 @@ with col_right:
     )
     add_high_speed_evaps = st.checkbox(
         "Tambahkan 'Operating Mode Changed to High Speed Evaps' setelah 'Power On (Battery Not Present)'",
+        value=True,
+    )
+    add_alarm_shutdown = st.checkbox(
+        "Tambahkan 'Operating Mode Changed to Alarm Shutdown' setelah Alarm Custom (Ganti 53 -> Custom)",
         value=True,
     )
     reset_hours = st.checkbox(
@@ -975,6 +990,7 @@ else:
                 clean_defrost=clean_defrost,
                 remove_pretrip=remove_pretrip,
                 add_high_speed_evaps=add_high_speed_evaps,
+                add_alarm_shutdown=add_alarm_shutdown,
                 reset_hours=reset_hours,
                 comp_start=int(comp_start),
                 oper_start=int(oper_start),
@@ -1000,7 +1016,8 @@ else:
 
         st.caption(
             f"Rentang Tanggal Hasil: **{res['date_range']}** | "
-            f"High Speed Evaps ditambahkan: **{res['power_on_added']}**"
+            f"High Speed Evaps ditambahkan: **{res['power_on_added']}** | "
+            f"Alarm Shutdown ditambahkan: **{res['shutdown_added']}**"
         )
 
         # Tombol Download (.txt)
